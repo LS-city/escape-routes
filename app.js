@@ -30,8 +30,9 @@ const wpIcon = n => L.divIcon({ className: '', html: `<div class="wp">${n}</div>
 
 /* ---------- state ---------- */
 let start = null, dest = null, pts = [], drawn = false, mode = 'dest';
+let lastFixAt = 0, lastLostSay = 0;
 let me = null, meM = null, meAcc = null, watchId = null, firstFix = true;
-let usual = null, snapped = null, snapDur = null, driving = false;
+let usual = null, snapped = null, snapDur = null, guide = null, driving = false, loadedSaved = false;
 let startM = null, destM = null, routes = LS.get('er_routes', []);
 const snapBox = $('snap');
 
@@ -111,18 +112,22 @@ function stats() {
 /* ---------- routing (OSRM) ---------- */
 let tU, tS, usualReq = 0, snapReq = 0;
 function changed(endpoints) {
-  snapped = null; snapDur = null;
+  snapped = null; snapDur = null; guide = null;
   render();
   if (endpoints) { clearTimeout(tU); tU = setTimeout(fetchUsual, 400); }
   clearTimeout(tS); if (snapBox.checked) tS = setTimeout(fetchSnap, 500);
 }
-async function osrm(points) {
+async function osrm(points, steps) {
   const coords = points.map(p => `${r5(p.lng)},${r5(p.lat)}`).join(';');
-  const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson`);
+  const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson&steps=${steps ? 'true' : 'false'}`);
   const j = await r.json();
   if (j.code !== 'Ok' || !j.routes || !j.routes[0]) throw new Error('no route');
   const rt = j.routes[0];
-  return { dist: rt.distance, dur: rt.duration, coords: rt.geometry.coordinates.map(c => L.latLng(c[1], c[0])) };
+  const out = { dist: rt.distance, dur: rt.duration, coords: rt.geometry.coordinates.map(c => L.latLng(c[1], c[0])) };
+  if (steps) out.steps = rt.legs.flatMap(l => l.steps).filter(s => s.maneuver.type !== 'depart')
+    .filter((s, i, a) => s.maneuver.type !== 'arrive' || i === a.length - 1)
+    .map(s => ({ type: s.maneuver.type, modifier: s.maneuver.modifier || '', name: s.name || '', loc: L.latLng(s.maneuver.location[1], s.maneuver.location[0]) }));
+  return out;
 }
 async function fetchUsual() {
   if (!(start && dest)) { usual = null; render(); return; }
@@ -137,11 +142,11 @@ async function fetchSnap() {
   let s = f;
   if (s.length > 25) { const k = (f.length - 1) / 24; s = Array.from({ length: 25 }, (_, i) => f[Math.round(i * k)]); }
   const id = ++snapReq;
-  try { const r = await osrm(s); if (id === snapReq) { snapped = r.coords; snapDur = r.dur; } }
+  try { const r = await osrm(s, true); if (id === snapReq) { snapped = r.coords; snapDur = r.dur; guide = r.steps; } }
   catch (e) { if (id === snapReq) toast('Couldn\'t snap to roads right now'); }
   render();
 }
-snapBox.addEventListener('change', () => { if (snapBox.checked) fetchSnap(); else { snapped = null; snapDur = null; render(); } });
+snapBox.addEventListener('change', () => { if (snapBox.checked) fetchSnap(); else { snapped = null; snapDur = null; guide = null; render(); } });
 
 /* ---------- map taps ---------- */
 map.on('click', e => {
@@ -204,6 +209,7 @@ box.addEventListener('pointercancel', endDraw);
 document.querySelectorAll('.tool').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
 $('undoBtn').addEventListener('click', () => { if (drawn) { pts = []; drawn = false; } else pts.pop(); changed(false); });
 $('clearBtn').addEventListener('click', () => {
+  loadedSaved = false;
   start = dest = null; pts = []; drawn = false; usual = null; snapped = null; usualReq++; snapReq++;
   render(); setMode('dest');
 });
@@ -243,7 +249,7 @@ function startGPS() {
   if (!('geolocation' in navigator)) { toast('GPS isn\'t available on this device'); return; }
   if (watchId !== null) return;
   watchId = navigator.geolocation.watchPosition(p => {
-    me = L.latLng(p.coords.latitude, p.coords.longitude);
+    me = L.latLng(p.coords.latitude, p.coords.longitude); lastFixAt = Date.now();
     const acc = Math.min(p.coords.accuracy || 30, 500);
     if (!meM) {
       meM = L.marker(me, { icon: L.divIcon({ className: '', html: '<div class="me"></div>', iconSize: [18, 18], iconAnchor: [9, 9] }), interactive: false, zIndexOffset: 1000 }).addTo(map);
@@ -252,7 +258,10 @@ function startGPS() {
     if (firstFix) { firstFix = false; if (!start && !dest) map.setView(me, 16); }
     if (driving) { map.panTo(me, { animate: true }); driveTick(); }
   }, err => {
-    watchId = null;
+    if (err.code === 1) { if (watchId !== null) navigator.geolocation.clearWatch(watchId); watchId = null; }
+    const now = Date.now();
+    if (driving && err.code !== 1 && now - lastFixAt > 15000 && now - lastLostSay > 60000) { lastLostSay = now; say('gps_lost', 'GPS signal lost'); }
+    if (err.code !== 1 && !firstFix) return;
     toast(err.code === 1 ? 'Location is blocked. Allow it in your browser settings.' : 'Can\'t find your location yet.');
   }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
 }
@@ -262,11 +271,10 @@ $('locateBtn').addEventListener('click', () => {
 });
 
 /* ---------- drive mode ---------- */
-let passed = new Set(), arrived = false, lastOffSay = 0, lastStreet = { at: 0, pos: null };
-function say(t) {
-  if (!$('voice').checked || !('speechSynthesis' in window)) return;
-  try { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(t)); } catch (e) {}
-}
+let passed = new Set(), arrived = false, near = false, lastStreet = { at: 0, pos: null };
+let stepIdx = 0, said = new Set(), offSince = 0, offState = 'on', wayBackReq = 0;
+const wayBack = L.polyline([], { color: '#2fe0c4', weight: 5, dashArray: '2 10', lineCap: 'round', interactive: false }).addTo(map);
+const say = (code, plain) => window.Voice.say(code, plain);
 function nearest(lineLL, p) {
   const z = 18, P = map.project(p, z);
   let best = { d: Infinity, i: 0, pt: lineLL[0] };
@@ -291,6 +299,34 @@ async function streetName() {
     if (name) $('street').textContent = name;
   } catch (e) {}
 }
+/* which Pufintom line fits a turn, 'soon' (about 500 ft out) or 'now' */
+function stepCode(s, phase) {
+  const m = s.modifier, t = s.type, side = m.includes('left') ? 'left' : m.includes('right') ? 'right' : '';
+  if (t === 'arrive') return phase === 'soon' ? 'arrive_500' : (side ? 'arrive_' + side : 'arrive_b');
+  if (m === 'uturn') return phase === 'now' ? 'uturn' : null;
+  if (t === 'roundabout' || t === 'rotary' || t === 'roundabout turn') return phase === 'soon' ? 'roundabout' : null;
+  if (t === 'merge') return phase === 'now' ? 'merge' : null;
+  if (t === 'off ramp') return phase === 'soon' ? 'exit_ramp' : null;
+  if (t === 'fork' || t === 'on ramp') return side && phase === 'soon' ? 'keep_' + side : null;
+  if (t === 'new name' || (t === 'continue' && !side) || !side) return null;
+  if (m.startsWith('slight')) return phase === 'now' ? 'slight_' + side : null;
+  if (m.startsWith('sharp')) return phase === 'soon' ? 'sharp_' + side : null;
+  return phase === 'soon' ? `turn_${side}_500` : `turn_${side}_now`;
+}
+function stepText(s) {
+  if (s.type === 'arrive') return 'Arrive at your destination';
+  const onto = s.name ? ` onto ${s.name}` : '';
+  if (s.modifier === 'uturn') return 'Make a U-turn' + onto;
+  if (s.type === 'roundabout' || s.type === 'rotary') return 'Take the roundabout' + onto;
+  if (s.type === 'merge') return 'Merge' + onto;
+  if (s.modifier && s.modifier !== 'straight') return `Turn ${s.modifier}${onto}`;
+  return 'Continue' + onto;
+}
+async function showWayBack(target) {
+  const id = ++wayBackReq;
+  try { const r = await osrm([me, target]); if (id === wayBackReq && offState !== 'on') wayBack.setLatLngs(r.coords); }
+  catch (e) { if (id === wayBackReq && offState !== 'on') wayBack.setLatLngs([me, target]); }
+}
 function driveTick() {
   if (!driving || !me) return;
   const ln = line();
@@ -300,8 +336,19 @@ function driveTick() {
   let rem = map.distance(n.pt, ln[n.i + 1]);
   for (let i = n.i + 1; i < ln.length - 1; i++) rem += map.distance(ln[i], ln[i + 1]);
   $('dLeft').textContent = fmtDist(rem);
-  if (!drawn && pts.length) {
-    pts.forEach((p, i) => { if (!passed.has(i) && map.distance(me, p) < 40) { passed.add(i); say(`Waypoint ${i + 1} reached`); } });
+
+  /* turn-by-turn (snapped routes) */
+  if (guide && guide.length) {
+    while (stepIdx < guide.length - 1 && map.distance(me, guide[stepIdx + 1].loc) < map.distance(me, guide[stepIdx].loc) && map.distance(me, guide[stepIdx].loc) > 60) stepIdx++;
+    const s = guide[stepIdx];
+    if (s) {
+      const d = map.distance(me, s.loc);
+      $('dNextLbl').textContent = stepText(s);
+      $('dNext').textContent = fmtDist(d);
+      if (d < 180 && d >= 40 && !said.has(stepIdx + 's')) { said.add(stepIdx + 's'); const c = stepCode(s, 'soon'); if (c) say(c, 'In 500 feet, ' + stepText(s).toLowerCase()); }
+      if (d < 40 && !said.has(stepIdx + 'n')) { said.add(stepIdx + 'n'); const c = stepCode(s, 'now'); if (c && s.type !== 'arrive') say(c, stepText(s)); if (stepIdx < guide.length - 1) stepIdx++; }
+    }
+  } else if (!drawn && pts.length) {
     const j = pts.findIndex((_, i) => !passed.has(i));
     $('dNextLbl').textContent = j >= 0 ? `Next waypoint ${j + 1}` : 'Waypoints';
     $('dNext').textContent = j >= 0 ? fmtDist(map.distance(me, pts[j])) : 'All passed';
@@ -309,22 +356,50 @@ function driveTick() {
     $('dNextLbl').textContent = 'Route';
     $('dNext').textContent = off > 60 ? 'Off route' : 'On route';
   }
-  const isOff = off > 60;
-  $('offRoute').hidden = !isOff;
-  if (isOff && Date.now() - lastOffSay > 30000) { lastOffSay = Date.now(); say('You are off your route'); }
-  if (!arrived && map.distance(me, dest) < 40) { arrived = true; say('You have arrived'); toast('You made it.'); }
+  pts.forEach((p, i) => { if (!drawn && !passed.has(i) && map.distance(me, p) < 40) { passed.add(i); say('waypoint_reached', `Waypoint ${i + 1} reached`); } });
+
+  /* missed turn: Pufintom laughs, then shows the way back */
+  const now = Date.now();
+  if (off > 60) {
+    if (offState === 'on') { offState = 'pending'; offSince = now; }
+    else if (offState === 'pending' && now - offSince > 4000) { offState = 'laughed'; offSince = now; say('missed_turn', 'You are off your route'); }
+    else if (offState === 'laughed' && now - offSince > 7000) { offState = 'rerouted'; say('reroute', 'Follow the teal line back to your route'); showWayBack(ln[Math.min(n.i + 1, ln.length - 1)]); }
+  } else if (off < 35 && offState !== 'on') {
+    if (offState === 'rerouted' || offState === 'laughed') say('back_on_route', 'Back on route');
+    offState = 'on'; wayBackReq++; wayBack.setLatLngs([]);
+  }
+  $('offRoute').hidden = offState === 'on' || offState === 'pending';
+
+  const toEnd = map.distance(me, dest);
+  if (!near && toEnd < 160 && toEnd >= 40) { near = true; say('arrive_500', 'Your destination is in 500 feet'); }
+  if (!arrived && toEnd < 40) {
+    arrived = true;
+    const last = guide && guide[guide.length - 1];
+    say(last && last.type === 'arrive' ? stepCode(last, 'now') : 'arrive_b', 'You have arrived');
+    toast('You made it.');
+  }
   streetName();
 }
 $('driveBtn').addEventListener('click', () => {
   if (!(start && dest) || !(pts.length || snapped)) { toast('Set a destination and add waypoints or draw a route first.'); return; }
   startGPS();
-  driving = true; passed = new Set(); arrived = false; document.body.classList.add('driving');
+  driving = true; passed = new Set(); arrived = false; near = false; stepIdx = 0; said = new Set(); offState = 'on'; wayBack.setLatLngs([]);
+  document.body.classList.add('driving');
   $('street').textContent = 'Finding your street…';
+  $('voiceSel').value = window.Voice.mode;
   show('vDrive');
   if (me) { map.setView(me, 17); driveTick(); } else toast('Waiting for GPS…');
-  say('Starting your escape route');
+  say(loadedSaved ? 'start_saved' : 'start_route', 'Starting your route');
+  if (!guide && !drawn) setTimeout(() => toast('Tip: turn on Snap to roads for turn-by-turn directions.'), 1500);
+  if (usual && usual.dur - yourTime() >= 60) setTimeout(() => { if (driving) say('time_saved', `This route saves about ${Math.round((usual.dur - yourTime()) / 60)} minutes`); }, 5500);
 });
-$('endBtn').addEventListener('click', () => { driving = false; document.body.classList.remove('driving'); try { speechSynthesis.cancel(); } catch (e) {} show('vBuild'); });
+$('endBtn').addEventListener('click', () => {
+  driving = false; wayBackReq++; wayBack.setLatLngs([]);
+  document.body.classList.remove('driving');
+  say('goodbye', 'Navigation ended');
+  show('vBuild');
+});
+$('voiceSel').addEventListener('change', e => { window.Voice.setMode(e.target.value); if (e.target.value !== 'off') say('start_route_b', 'Voice on'); });
 
 /* ---------- save / routes ---------- */
 const TAGS = ['Shortcut', 'Avoids traffic', 'Back road', 'Well lit', 'Parking lot cut'];
@@ -353,10 +428,10 @@ $('vSave').addEventListener('submit', e => {
     start: arr(start), dest: arr(dest), pts: pts.map(arr), drawn, snap: snapBox.checked, created: Date.now()
   });
   LS.set('er_routes', routes);
-  toast('Route saved'); show('vBuild');
+  toast('Route saved'); say('route_saved', 'Route saved'); show('vBuild');
 });
 function loadRoute(r) {
-  start = ll(r.start); dest = ll(r.dest); pts = r.pts.map(ll); drawn = !!r.drawn;
+  start = ll(r.start); dest = ll(r.dest); pts = r.pts.map(ll); drawn = !!r.drawn; loadedSaved = true;
   snapBox.checked = !!r.snap; usual = null;
   changed(true);
   map.fitBounds(L.latLngBounds(full()).pad(0.2), { maxZoom: 17 });

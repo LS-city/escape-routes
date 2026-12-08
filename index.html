@@ -91,7 +91,13 @@
     </div>
     <p class="off" id="offRoute" hidden>You're off your route. Head back toward the pink line.</p>
     <div class="row">
-      <label class="switch"><input type="checkbox" id="voice" checked> Voice</label>
+      <label class="voicePick">Voice
+        <select id="voiceSel" aria-label="Navigation voice">
+          <option value="pufintom">Pufintom P. Gas</option>
+          <option value="plain">Plain</option>
+          <option value="off">Off</option>
+        </select>
+      </label>
       <button id="endBtn" class="primary">End drive</button>
     </div>
   </div>
@@ -115,6 +121,7 @@
 </section>
 
 <script src="vendor/leaflet.js"></script>
+<script src="voice.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

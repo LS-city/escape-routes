@@ -1,7 +1,7 @@
-const APP = 'er-app-v1';
+const APP = 'er-app-v2';
 const TILES = 'er-tiles-v1';
 const MAX_TILES = 3000;
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'voice.js', 'manifest.webmanifest',
   'vendor/leaflet.js', 'vendor/leaflet.css', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-180.png'];
 
 self.addEventListener('install', e => {

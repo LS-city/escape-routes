@@ -76,3 +76,5 @@ textarea{min-height:70px;resize:vertical}
 .wp{width:22px;height:22px;border-radius:50%;background:#2a1238;border:2px solid var(--hot);color:#ffd1e6;font:600 11px/18px system-ui;text-align:center}
 .me{width:18px;height:18px;border-radius:50%;background:#5aa8ff;border:3px solid #fff;box-shadow:0 0 0 6px rgba(90,168,255,.25)}
 body.driving .top{display:none}
+.voicePick{display:flex;align-items:center;gap:8px;margin:0;color:var(--ink);font-size:14px}
+.voicePick select{font:16px system-ui,sans-serif;min-height:46px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:0 10px}
