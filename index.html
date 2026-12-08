@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#120c1c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Escape Routes</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="map" aria-label="Map"></div>
+
+<header class="top">
+  <form id="searchForm" class="search" role="search">
+    <input id="searchInput" type="search" placeholder="Where to?" autocomplete="off" enterkeyhint="search" aria-label="Search for a destination">
+    <button type="submit" aria-label="Search">Go</button>
+  </form>
+  <div id="results" class="results" hidden></div>
+</header>
+
+<div class="fabs">
+  <button id="locateBtn" class="fab" aria-label="Center on my location" title="My location">
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor"/><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3" stroke="currentColor" stroke-width="2"/></svg>
+  </button>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+<section class="sheet" id="sheet">
+  <div class="grab" id="grab" aria-hidden="true"></div>
+
+  <!-- BUILD -->
+  <div class="view" id="vBuild">
+    <div class="titleRow">
+      <h1>Escape <span>Routes</span></h1>
+      <span class="net" id="net">Online</span>
+    </div>
+    <div class="tools" role="group" aria-label="Map tool">
+      <button class="tool" data-mode="start">Start</button>
+      <button class="tool" data-mode="dest">Destination</button>
+      <button class="tool" data-mode="tap">Waypoints</button>
+      <button class="tool" data-mode="draw">Draw</button>
+    </div>
+    <p class="hint" id="hint">Search or pick Destination, then tap the map.</p>
+    <div class="stats">
+      <div class="stat"><b id="sUsual">–</b><span id="sUsualL">Usual route</span></div>
+      <div class="stat"><b id="sYours">–</b><span id="sYoursL">Your route</span></div>
+      <div class="stat" id="saveStat"><b id="sSaved">–</b><span>Time saved</span></div>
+    </div>
+    <label class="switch"><input type="checkbox" id="snap"> Snap my route to roads</label>
+    <div class="row">
+      <button id="undoBtn">Undo</button>
+      <button id="clearBtn">Clear</button>
+      <button id="driveBtn" class="go">Drive</button>
+      <button id="saveBtn" class="primary">Save</button>
+    </div>
+    <div class="row small">
+      <button id="routesBtn">My routes</button>
+      <button id="feedbackBtn">Feedback</button>
+    </div>
+  </div>
+
+  <!-- SAVE -->
+  <form class="view" id="vSave" hidden>
+    <h2>Save route</h2>
+    <label>Name<input id="fName" maxlength="40" placeholder="Back way to work"></label>
+    <label>Note<textarea id="fNote" maxlength="160" placeholder="Cuts behind the plaza, skips the 5pm light"></textarea></label>
+    <div class="tags" id="tags"></div>
+    <p class="err" id="saveErr" aria-live="polite"></p>
+    <div class="row"><button type="button" class="back">Cancel</button><button type="submit" class="primary">Save</button></div>
+  </form>
+
+  <!-- ROUTES -->
+  <div class="view" id="vRoutes" hidden>
+    <div class="titleRow"><h2>My routes</h2><button class="back">Close</button></div>
+    <div id="routeList" class="list"></div>
+  </div>
+
+  <!-- DRIVE -->
+  <div class="view" id="vDrive" hidden>
+    <p class="street" id="street">Finding your street…</p>
+    <div class="stats two">
+      <div class="stat"><b id="dNext">–</b><span id="dNextLbl">Next waypoint</span></div>
+      <div class="stat"><b id="dLeft">–</b><span>To destination</span></div>
+    </div>
+    <p class="off" id="offRoute" hidden>You're off your route. Head back toward the pink line.</p>
+    <div class="row">
+      <label class="switch"><input type="checkbox" id="voice" checked> Voice</label>
+      <button id="endBtn" class="primary">End drive</button>
+    </div>
+  </div>
+
+  <!-- SHARED -->
+  <div class="view" id="vShared" hidden>
+    <h2 id="shName">Shared route</h2>
+    <p class="muted" id="shNote"></p>
+    <div class="row"><button class="back">Not now</button><button id="shSave" class="primary">Save to my routes</button></div>
+  </div>
+
+  <!-- FEEDBACK -->
+  <div class="view" id="vFeedback" hidden>
+    <h2>Tester feedback</h2>
+    <p class="muted">What worked, what broke, what's confusing? Tap Copy, then send it to Rassir on Discord.</p>
+    <textarea id="fbText" placeholder="The draw tool was hard to use when…"></textarea>
+    <p class="err" id="fbErr" aria-live="polite"></p>
+    <div class="row"><button class="back">Close</button><button id="fbCopy" class="primary">Copy</button></div>
+    <p class="ver">Test build 0.1</p>
+  </div>
+</section>
+
+<script src="vendor/leaflet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
